@@ -3,12 +3,16 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "main": "dist-electron/main.mjs",
   "scripts": {
     "dev": "NODE_ENV=development node server.ts",
     "build": "vite build",
     "start": "node server.ts",
     "preview": "vite preview",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "electron:compile": "bun electron/build.mjs",
+    "electron": "bun run build && bun run electron:compile && electron .",
+    "electron:build": "bun run build && bun run electron:compile && electron-builder --win"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
@@ -22,7 +26,28 @@
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "typescript": "~5.8.2",
     "vite": "^6.2.0"
+  },
+  "build": {
+    "appId": "com.crydo5.hacking-girlfriend",
+    "productName": "Hacking Girlfriend",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    }
   }
 }

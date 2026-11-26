@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
@@ -50,7 +50,20 @@ function sendJson(ws: WebSocket, payload: Record<string, unknown>) {
   }
 }
 
-async function startServer() {
+export interface StartServerOptions {
+  port?: number;
+  host?: string;
+  distDir?: string;
+}
+
+export interface RunningServer {
+  port: number;
+  close: () => Promise<void>;
+}
+
+export async function startServer(
+  options: StartServerOptions = {},
+): Promise<RunningServer> {
   const app = express();
   const server = createServer(app);
 
@@ -237,7 +250,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = options.distDir ?? path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
     app.use((req, res, next) => {
       if (
@@ -252,13 +265,37 @@ async function startServer() {
     });
   }
 
-  const port = Number(process.env.PORT) || 3000;
-  server.listen(port, '0.0.0.0', () => {
-    console.log(`Server listening on http://0.0.0.0:${port}`);
+  const port = options.port ?? (Number(process.env.PORT) || 3000);
+  const host = options.host ?? '0.0.0.0';
+
+  await new Promise<void>((resolve) => {
+    server.listen(port, host, () => {
+      resolve();
+    });
   });
+
+  const address = server.address();
+  const actualPort =
+    typeof address === 'object' && address ? address.port : port;
+  console.log(`Server listening on http://${host}:${actualPort}`);
+
+  return {
+    port: actualPort,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        wss.close();
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
+  };
 }
 
-startServer().catch((err) => {
-  console.error('Fatal server startup error:', err);
-  process.exit(1);
-});
+const isEntryPoint =
+  typeof process.argv[1] === 'string' &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+
+if (isEntryPoint) {
+  startServer().catch((err) => {
+    console.error('Fatal server startup error:', err);
+    process.exit(1);
+  });
+}
