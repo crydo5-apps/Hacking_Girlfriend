@@ -51,7 +51,12 @@ function loadEnvLocations(): string[] {
 }
 
 function configureMediaPermissions(): void {
-  const allowedPermissions = new Set(['media', 'audioCapture']);
+  const allowedPermissions = new Set([
+    'media',
+    'audioCapture',
+    'clipboard-read',
+    'clipboard-sanitized-write',
+  ]);
 
   session.defaultSession.setPermissionCheckHandler(
     (_webContents, permission) => allowedPermissions.has(permission),
@@ -65,32 +70,26 @@ function configureMediaPermissions(): void {
 }
 
 async function createMainWindow(): Promise<void> {
-  const searchedEnvPaths = loadEnvLocations();
-
-  if (!process.env.GEMINI_API_KEY) {
-    dialog.showErrorBox(
-      'GEMINI_API_KEY fehlt',
-      [
-        'Kein GEMINI_API_KEY gefunden.',
-        '',
-        'Erstelle eine .env-Datei mit:',
-        'GEMINI_API_KEY=dein_api_key',
-        '',
-        'Geprüfte Speicherorte:',
-        ...searchedEnvPaths,
-      ].join('\n'),
-    );
-    app.quit();
-    return;
-  }
+  loadEnvLocations();
 
   configureMediaPermissions();
 
   const distDir = path.join(app.getAppPath(), 'dist');
+  const voiceAssetsDir = app.isPackaged
+    ? path.join(process.resourcesPath, 'local-voice')
+    : path.join(app.getAppPath(), 'local-voice');
+  const iconCandidates = [
+    path.join(distDir, 'icon.png'),
+    path.join(app.getAppPath(), 'public', 'icon.png'),
+    path.join(app.getAppPath(), 'electron', 'icon.png'),
+  ];
+  const windowIcon = iconCandidates.find((p) => fs.existsSync(p));
+
   runningServer = await startServer({
     port: 0,
     host: '127.0.0.1',
     distDir,
+    voiceAssetsDir,
   });
 
   mainWindow = new BrowserWindow({
@@ -99,6 +98,7 @@ async function createMainWindow(): Promise<void> {
     minWidth: 640,
     minHeight: 520,
     title: 'Hacking Girlfriend',
+    ...(windowIcon ? { icon: windowIcon } : {}),
     backgroundColor: '#05050a',
     autoHideMenuBar: true,
     webPreferences: {
@@ -113,6 +113,9 @@ async function createMainWindow(): Promise<void> {
 
   await mainWindow.loadURL(`http://127.0.0.1:${runningServer.port}`);
 }
+
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
+app.commandLine.appendSwitch('disable-http-cache');
 
 app.whenReady().then(() => {
   createMainWindow().catch((err) => {

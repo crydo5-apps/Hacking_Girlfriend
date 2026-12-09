@@ -43,7 +43,14 @@
       "dist-electron/**/*",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "local-voice",
+        "to": "local-voice"
+      }
+    ],
     "win": {
+      "icon": "electron/icon.ico",
       "target": [
         "portable",
         "nsis"

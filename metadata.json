@@ -1,6 +1,6 @@
 {
-  "name": "Audio Orb",
-  "description": "Speak, and the orb responds. An interactive experience with multiple personas, including a strict persona and a charming French-German voice.",
+  "name": "Hacking Girlfriend",
+  "description": "Ella – deine lokale Hacking- & Security-Beraterin mit Voice- und Chat-Interface.",
   "requestFramePermissions": [
     "microphone"
   ],

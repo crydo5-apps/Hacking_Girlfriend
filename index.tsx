@@ -27,6 +27,15 @@ interface ChatMessage {
   final: boolean;
 }
 
+interface ArtifactItem {
+  id: number;
+  messageId: number;
+  blockIndex: number;
+  type: 'code' | 'image';
+  lang?: string;
+  content: string;
+}
+
 @customElement('gdm-live-audio')
 export class GdmLiveAudio extends LitElement {
   @state() isRecording = false;
@@ -38,8 +47,14 @@ export class GdmLiveAudio extends LitElement {
   @state() terminalTheme: TerminalTheme = 'matrix';
   @state() messages: ChatMessage[] = [];
   @state() isHistoryOpen = true;
+  @state() isArtifactOpen = true;
+  @state() artifacts: ArtifactItem[] = [];
+  @state() selectedArtifactId: number | null = null;
+  @state() copiedArtifactId: number | null = null;
 
   private nextMessageId = 1;
+  private nextArtifactId = 1;
+  private copyFeedbackTimer: number | null = null;
   private ws: WebSocket | null = null;
   private pendingTextQueue: string[] = [];
   // Fix webkitAudioContext error by casting window to any
@@ -202,6 +217,109 @@ export class GdmLiveAudio extends LitElement {
       overflow: hidden;
       box-sizing: border-box;
       transition: all 0.25s ease;
+    }
+
+    .artifact-panel {
+      z-index: 10;
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      width: min(440px, calc(100vw - 40px));
+      background: var(--term-bg);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--term-border);
+      box-shadow: 0 0 24px var(--term-glow);
+      border-radius: 16px;
+      color: var(--term-text);
+      font-family: var(--term-font);
+      overflow: hidden;
+      box-sizing: border-box;
+      transition: all 0.25s ease;
+    }
+
+    .artifact-panel.collapsed .chat-header {
+      border-bottom: none;
+    }
+
+    .artifact-content {
+      max-height: 48vh;
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      scrollbar-width: thin;
+      scrollbar-color: var(--term-border) transparent;
+    }
+
+    .artifact-code {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-all;
+      color: var(--term-text);
+      background: rgba(0, 0, 0, 0.45);
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--term-border);
+    }
+
+    .artifact-copy-btn {
+      align-self: flex-end;
+      width: auto;
+      height: auto;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-family: var(--term-font);
+      font-size: 11px;
+      text-transform: uppercase;
+      background: var(--term-surface);
+      border: 1px solid var(--term-border);
+      color: var(--term-text);
+      cursor: pointer;
+    }
+
+    .artifact-copy-btn:hover {
+      background: var(--term-surface-hover);
+    }
+
+    .artifact-history {
+      display: flex;
+      gap: 6px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--term-border);
+      overflow-x: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--term-border) transparent;
+    }
+
+    .artifact-tab {
+      flex: 0 0 auto;
+      width: auto;
+      height: auto;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-family: var(--term-font);
+      font-size: 11px;
+      background: var(--term-surface);
+      border: 1px solid var(--term-border);
+      color: var(--term-muted);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .artifact-tab:hover {
+      background: var(--term-surface-hover);
+      color: var(--term-text);
+    }
+
+    .artifact-tab.active {
+      background: var(--term-ella-bg);
+      border-color: var(--term-border-strong);
+      color: var(--term-text);
     }
 
     .chat-header {
@@ -512,28 +630,157 @@ export class GdmLiveAudio extends LitElement {
     this.nextStartTime = 0;
   }
 
+  private toggleArtifact() {
+    this.isArtifactOpen = !this.isArtifactOpen;
+  }
+
+  private get activeArtifact(): ArtifactItem | null {
+    if (this.artifacts.length === 0) return null;
+    if (this.selectedArtifactId !== null) {
+      const found = this.artifacts.find((a) => a.id === this.selectedArtifactId);
+      if (found) return found;
+    }
+    return this.artifacts[this.artifacts.length - 1];
+  }
+
+  private selectArtifact(id: number) {
+    this.selectedArtifactId = id;
+    this.isArtifactOpen = true;
+  }
+
+  private async copyArtifactCode() {
+    const active = this.activeArtifact;
+    if (!active?.content) return;
+
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(active.content);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      const textarea = document.createElement('textarea');
+      textarea.value = active.content;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.top = '-9999px';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+      document.body.removeChild(textarea);
+    }
+
+    if (copied) {
+      this.copiedArtifactId = active.id;
+      if (this.copyFeedbackTimer !== null) {
+        window.clearTimeout(this.copyFeedbackTimer);
+      }
+      this.copyFeedbackTimer = window.setTimeout(() => {
+        this.copiedArtifactId = null;
+        this.copyFeedbackTimer = null;
+      }, 1500);
+    }
+  }
+
+  private extractArtifacts(messageId: number, fullText: string) {
+    if (!fullText) return;
+    let nextArtifacts = [...this.artifacts];
+    let changed = false;
+    let newlyAddedId: number | null = null;
+
+    const codeMatches = [...fullText.matchAll(/```([a-zA-Z0-9_\-]*)\r?\n([\s\S]*?)```/g)];
+    codeMatches.forEach((match, blockIndex) => {
+      const lang = match[1]?.trim() || 'code';
+      const content = match[2]?.trim();
+      if (!content) return;
+
+      const existingIdx = nextArtifacts.findIndex(
+        (a) => a.messageId === messageId && a.blockIndex === blockIndex && a.type === 'code',
+      );
+      if (existingIdx !== -1) {
+        const existing = nextArtifacts[existingIdx];
+        if (existing.content !== content || existing.lang !== lang) {
+          nextArtifacts[existingIdx] = {...existing, lang, content};
+          changed = true;
+        }
+      } else {
+        const id = this.nextArtifactId++;
+        nextArtifacts.push({id, messageId, blockIndex, type: 'code', lang, content});
+        newlyAddedId = id;
+        changed = true;
+      }
+    });
+
+    const imgMatches = [...fullText.matchAll(/!\[.*?\]\((https?:\/\/.*?|data:image\/.*?)\)/g)];
+    imgMatches.forEach((match, blockIndex) => {
+      const content = match[1];
+      if (!content) return;
+
+      const existingIdx = nextArtifacts.findIndex(
+        (a) => a.messageId === messageId && a.blockIndex === blockIndex && a.type === 'image',
+      );
+      if (existingIdx !== -1) {
+        const existing = nextArtifacts[existingIdx];
+        if (existing.content !== content) {
+          nextArtifacts[existingIdx] = {...existing, content};
+          changed = true;
+        }
+      } else {
+        const id = this.nextArtifactId++;
+        nextArtifacts.push({id, messageId, blockIndex, type: 'image', content});
+        newlyAddedId = id;
+        changed = true;
+      }
+    });
+
+    if (changed) {
+      this.artifacts = nextArtifacts;
+      if (newlyAddedId !== null) {
+        this.selectedArtifactId = newlyAddedId;
+        this.isArtifactOpen = true;
+      }
+    }
+  }
+
   private appendTranscript(role: 'user' | 'ella', chunk: string) {
     if (!chunk) return;
     const updated = [...this.messages];
     const last = updated[updated.length - 1];
 
     if (last && last.role === role && !last.final) {
+      const newText = `${last.text}${chunk}`;
       updated[updated.length - 1] = {
         ...last,
-        text: `${last.text}${chunk}`,
+        text: newText,
       };
+      if (role === 'ella') {
+        this.extractArtifacts(last.id, newText);
+      }
     } else {
       for (let i = 0; i < updated.length; i++) {
         if (!updated[i].final) {
           updated[i] = {...updated[i], final: true};
         }
       }
+      const messageId = this.nextMessageId++;
       updated.push({
-        id: this.nextMessageId++,
+        id: messageId,
         role,
         text: chunk.trimStart(),
         final: false,
       });
+      if (role === 'ella') {
+        this.extractArtifacts(messageId, chunk);
+      }
     }
 
     this.messages = updated;
@@ -560,7 +807,7 @@ export class GdmLiveAudio extends LitElement {
     this.updateError('');
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws/live?voice=${encodeURIComponent('Französin')}`;
+    const wsUrl = `${protocol}//${window.location.host}/ws/live?voice=${encodeURIComponent('Ella')}`;
 
     try {
       const ws = new WebSocket(wsUrl);
@@ -761,6 +1008,8 @@ export class GdmLiveAudio extends LitElement {
   private reset() {
     this.stopOutputAudio();
     this.messages = [];
+    this.artifacts = [];
+    this.selectedArtifactId = null;
     this.isProcessing = false;
     this.initSession();
     this.updateStatus('Session Reset');
@@ -863,6 +1112,52 @@ export class GdmLiveAudio extends LitElement {
                           </div>
                         `,
                       )}
+                </div>
+              `
+            : ''}
+        </div>
+
+        <div class="artifact-panel ${this.isArtifactOpen ? '' : 'collapsed'}">
+          <div class="chat-header">
+            <span>Code & Artefakte · ${this.activeArtifact ? (this.activeArtifact.type === 'code' ? (this.activeArtifact.lang || 'Skript') : 'Bild') : 'Bereit'}${this.artifacts.length > 0 ? ` (${this.artifacts.length})` : ''}</span>
+            <button
+              class="history-toggle"
+              type="button"
+              @click=${this.toggleArtifact}>
+              ${this.isArtifactOpen ? 'Ausblenden' : 'Anzeigen'}
+            </button>
+          </div>
+          ${this.isArtifactOpen
+            ? html`
+                ${this.artifacts.length > 1
+                  ? html`
+                      <div class="artifact-history">
+                        ${this.artifacts.map(
+                          (item, idx) => html`
+                            <button
+                              type="button"
+                              class="artifact-tab ${this.activeArtifact?.id === item.id ? 'active' : ''}"
+                              @click=${() => this.selectArtifact(item.id)}>
+                              #${idx + 1} ${item.type === 'code' ? (item.lang || 'code') : 'Bild'}
+                            </button>
+                          `,
+                        )}
+                      </div>
+                    `
+                  : ''}
+                <div class="artifact-content">
+                  ${!this.activeArtifact
+                    ? html`<p class="chat-empty">Sobald Ella ein Skript oder Bild generiert, erscheint es hier im Vollformat.</p>`
+                    : this.activeArtifact.type === 'code'
+                    ? html`
+                        <button class="artifact-copy-btn" type="button" @click=${this.copyArtifactCode}>
+                          ${this.copiedArtifactId === this.activeArtifact.id ? 'Kopiert!' : 'Kopieren'}
+                        </button>
+                        <pre class="artifact-code"><code>${this.activeArtifact.content}</code></pre>
+                      `
+                    : html`
+                        <img src=${this.activeArtifact.content} alt="Generiertes Artefakt" style="max-width: 100%; border-radius: 8px;" />
+                      `}
                 </div>
               `
             : ''}
